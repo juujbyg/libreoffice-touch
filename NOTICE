@@ -11,9 +11,9 @@ Icons (icons/): LibreOffice's own application icons, unmodified, from the
 libreoffice26.8-debian-menus package of the same release, Mozilla Public License 2.0.
 
 Downloaded on first use, not included in the package:
-  LibreOffice 26.8.2 for Linux aarch64 (Debian packages), (C) The Document Foundation and
+  LibreOffice 26.8.3 (build 26.8.3.1) for Linux aarch64 (Debian packages), (C) The Document Foundation and
   contributors, Mozilla Public License 2.0, from
-  https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.2.2/deb/aarch64/
+  https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/deb/aarch64/
   Its own licence files are installed with it under
   ~/.local/share/libreoffice.juujbyg/libreoffice/opt/libreoffice26.8/
 
