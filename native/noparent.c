@@ -955,7 +955,9 @@ static int snap_check(void *unused) {
     snprintf(dir, sizeof dir, "%s/libreoffice.juujbyg", cache ? cache : "");
     snprintf(req, sizeof req, "%s/snap-request", dir);
     if (access(req, F_OK) != 0) return 1;
-    unlink(req);
+    /* A request that can't be removed (made by another user) would be drawn every 500 ms for ever, and
+     * that kept LibreOffice's main loop too busy to answer a second start that hands it a document. */
+    if (unlink(req) != 0) return 1;
     GList *all = CALL(gtk, GList *, gtk_window_list_toplevels, (void))(), *l;
     int n = 0;
     for (l = all; l; l = l->next)

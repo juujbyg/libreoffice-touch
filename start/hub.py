@@ -31,6 +31,8 @@ RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getu
 # What to open when LibreOffice is started through the URL dispatcher: the app, then the document.
 REQUEST = os.path.join(DATA, "open-request")
 REQUEST_SECONDS = 30
+# How long a hand-over keeps its socket open for the running LibreOffice's answers.
+IPC_WAIT_SECONDS = 120
 
 sys.path.insert(0, os.path.join(APP_DIR, "installer"))
 import installer  # noqa: E402
@@ -119,6 +121,52 @@ def office_running():
     return False
 
 
+def _ipc_argument(text):
+    """One argument the way LibreOffice's own command line hand-over writes it (desktop/source/app/
+    officeipcthread.cxx): a backslash, comma or NUL is escaped with a backslash."""
+    return text.replace("\\", "\\\\").replace(",", "\\,").replace("\0", "\\0")
+
+
+def hand_over(args):
+    """Give the running LibreOffice a command line, the way a second soffice.bin does: it connects to
+    the single-instance socket and writes "InternalIPC::Arguments", the working folder and the
+    arguments; the running one then answers "InternalIPC::SendArguments", reads them, opens them and
+    answers "InternalIPC::ProcessingDone" (desktop/source/app/officeipcthread.cxx). The arguments are
+    written at once, without waiting for its answer, and this returns: the socket stays open on a
+    thread that only reads the answers and closes it. A second soffice.bin did the waiting before, and
+    Lomiri suspends this app as soon as the document's window is in front, so that second soffice.bin
+    froze half way and stayed, about 60 MB, until the start screen came back; the same when the running
+    LibreOffice is itself suspended, since the kernel keeps the connection queued until it wakes up.
+    Returns whether the arguments were written."""
+    message = "InternalIPC::Arguments1" + _ipc_argument("file://" + urllib.parse.quote(DOCS))
+    for arg in ["--nologo", "--norestore"] + list(args):
+        message += "," + _ipc_argument(arg)
+    for path in glob.glob(os.path.join(RUN, "OSL_PIPE_*SingleOfficeIPC_*")):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.settimeout(2)
+            s.connect(path)
+            s.sendall(message.encode("utf-8") + bytes(1))
+        except OSError:
+            s.close()
+            continue
+        threading.Thread(target=_ipc_finish, args=(s,), daemon=True).start()
+        return True
+    return False
+
+
+def _ipc_finish(s):
+    """Read the answers to a hand-over (the greeting, then "ProcessingDone"), then close."""
+    try:
+        s.settimeout(IPC_WAIT_SECONDS)
+        while s.recv(256):
+            pass
+    except OSError:
+        pass
+    finally:
+        s.close()
+
+
 def _forget_request(content):
     time.sleep(REQUEST_SECONDS)
     try:
@@ -139,7 +187,9 @@ def _open(app, path=""):
     own app (Writer, Calc...) through the URL dispatcher, and bin/office picks up REQUEST. Once
     one is running, the document is passed to it, and its window belongs to that app."""
     if office_running():
-        _launch([path] if path else [app])
+        args = [path] if path else ["--" + app]
+        if not hand_over(args):
+            _launch([path] if path else [app])
         return ""
     content = "%s\n%s\n" % (app, path)
     with open(REQUEST + ".new", "w", encoding="utf-8") as f:

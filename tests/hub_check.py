@@ -1,5 +1,5 @@
 """PC check of start/hub.py (the start screen's backend), with a temporary data folder."""
-import os, sys, tempfile
+import os, sys, tempfile, urllib.parse
 tmp = tempfile.mkdtemp()
 os.environ["XDG_DATA_HOME"] = tmp
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "start"))
@@ -35,12 +35,47 @@ open(os.path.join(hub.RUN, "OSL_PIPE_1_SingleOfficeIPC_stale"), "w").close()
 assert not hub.office_running(), "a stale socket file isn't a running LibreOffice"
 server = socket.socket(socket.AF_UNIX); server.bind(os.path.join(hub.RUN, "OSL_PIPE_1_SingleOfficeIPC_abc")); server.listen(16)
 assert hub.office_running()
-assert hub.open_document(a[0]) == "" and launched[-1] == [os.path.realpath(a[0])]
-print("ok running: the document goes to the running LibreOffice")
+# When the hand-over can't be written, the document is started with a second soffice.bin instead.
+real_hand_over = hub.hand_over
+hub.hand_over = lambda args: False
+assert hub.open_document(a[0]) == "" and launched[-1] == [os.path.realpath(a[0])], launched
+hub.hand_over = real_hand_over
+server.close(); os.remove(os.path.join(hub.RUN, "OSL_PIPE_1_SingleOfficeIPC_abc"))
+# A listener like LibreOffice's (officeipcthread.cxx): it sends SendArguments, reads the NUL-ended
+# arguments and answers ProcessingDone. The hub writes the arguments at once and starts nothing.
+import threading
+got = []
+server = socket.socket(socket.AF_UNIX); server.bind(os.path.join(hub.RUN, "OSL_PIPE_1_SingleOfficeIPC_abc")); server.listen(16)
+def serve():
+    while True:
+        c, _a = server.accept()
+        try:
+            c.sendall(b"InternalIPC::SendArguments" + bytes(1))
+            data = b""
+            while not data.endswith(bytes(1)):
+                chunk = c.recv(256)
+                if not chunk: break
+                data += chunk
+            if data:
+                got.append(data)
+                c.sendall(b"InternalIPC::ProcessingDone" + bytes(1))
+        except OSError:
+            pass  # office_running() only connects and leaves
+        c.close()
+t = threading.Thread(target=serve, daemon=True); t.start()
+launched.clear()
+doc = os.path.join(hub.DOCS, "A, b" + chr(92) + "c.docx"); open(doc, "w").write("x")
+assert hub.open_document(doc) == "" and not launched, launched
+assert hub.new_document("calc") == "" and not launched, launched
+time.sleep(1)
+cwd = "file://" + urllib.parse.quote(hub.DOCS)
+assert got[0] == ("InternalIPC::Arguments1" + cwd + ",--nologo,--norestore,%s" % os.path.realpath(doc).replace(chr(92), chr(92)*2).replace(",", chr(92) + ",") + chr(0)).encode(), got[0]
+assert got[1] == ("InternalIPC::Arguments1" + cwd + ",--nologo,--norestore,--calc" + chr(0)).encode(), got[1]
+print("ok running: the document goes to the running LibreOffice, over its own hand-over socket")
 assert hub.open_document(src) is None and hub.open_document(os.path.join(hub.DOCS, "..", "x")) is None
 assert not hub.delete_document(src) and os.path.exists(src)
 assert hub.delete_document(b[0]) and not os.path.exists(b[0])
-assert hub.new_document("calc") == "" and launched[-1] == ["calc"] and hub.new_document("rm") is None
+assert hub.new_document("rm") is None
 server.close()
 print("ok open/delete only inside the documents folder; new only for known apps")
 assert hub.kind_of("a.XLSX") == "calc" and hub.kind_of("a.pdf") == "draw" and hub.kind_of("a.zip") == "other"
